@@ -1,0 +1,13 @@
+# secrets & local env
+.env
+.venv/
+venv/
+# python
+__pycache__/
+*.pyc
+.pytest_cache/
+# the database is published to the `data` branch by GitHub Actions, not committed to main
+data/*.db
+data/*.db-*
+.DS_Store
+.streamlit/secrets.toml

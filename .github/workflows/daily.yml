@@ -1,0 +1,60 @@
+name: Daily pipeline
+
+on:
+  schedule:
+    - cron: "0 15 * * *"   # every day at 15:00 UTC (7am Pacific)
+  workflow_dispatch:         # adds a "Run workflow" button in the Actions tab
+
+permissions:
+  contents: write            # lets the job push the updated database
+
+concurrency:
+  group: daily-pipeline
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run unit tests
+        run: pytest -q
+
+      - name: Restore yesterday's database from the data branch
+        run: |
+          mkdir -p data
+          if git fetch --depth=1 origin data 2>/dev/null; then
+            git show origin/data:pmi.db > data/pmi.db
+            echo "MODE=daily" >> "$GITHUB_ENV"
+          else
+            echo "No data branch yet: running a full backfill"
+            echo "MODE=backfill" >> "$GITHUB_ENV"
+          fi
+
+      - name: Run pipeline
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+        run: python -m src.pipeline "$MODE"
+
+      - name: Publish database to the data branch
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir /tmp/publish && cp data/pmi.db /tmp/publish/ && cd /tmp/publish
+          git init -q -b data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add pmi.db
+          git commit -qm "Data update $(date -u +%Y-%m-%dT%H:%MZ)"
+          # force-push a single commit, so the repo doesn't grow by a full DB copy every day
+          git push -qf "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data
