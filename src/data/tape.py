@@ -64,8 +64,8 @@ def ingest_tape(conn, jobs: list[tuple[str, int]], cutoff_ts: int, log_every: in
         rows = aggregate(ticker, d, fetch_trades(ticker, d, d + TAPE_HOURS * 3600, historical=d < cutoff_ts))
         n += upsert(conn, "fill_tape", rows)
         conn.execute("INSERT OR REPLACE INTO tape_fetch_log VALUES (?,?,?)", (ticker, d, utcnow()))
+        conn.commit()  # release the write lock before the next network call
         if i % log_every == 0:
-            conn.commit()
             print(f"  tape: {i}/{len(todo)} markets", flush=True)
     conn.commit()
     return n

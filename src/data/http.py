@@ -18,7 +18,7 @@ _session.headers.update({"User-Agent": USER_AGENT})
 _adapter = requests.adapters.HTTPAdapter(pool_connections=16, pool_maxsize=16)
 _session.mount("https://", _adapter)
 
-RATE_LIMITS = {"api.elections.kalshi.com": 5.0}  # requests per second (candle calls cost 50 of 600 points)
+RATE_LIMITS = {"api.elections.kalshi.com": 5.0, "mesonet.agron.iastate.edu": 0.2}  # requests per second (candle calls cost 50 of 600 points)
 _locks: dict[str, threading.Lock] = {}
 _next_slot: dict[str, float] = {}
 
@@ -58,8 +58,15 @@ def get_json(url: str, params: dict | None = None, retries: int = 6, timeout: in
     raise RuntimeError("unreachable")
 
 
-def get_text(url: str, params: dict | None = None, timeout: int = 30) -> str:
-    _throttle(url)
-    r = _session.get(url, params=params, timeout=timeout)
-    r.raise_for_status()
-    return r.text
+def get_text(url: str, params=None, timeout: int = 30, retries: int = 5) -> str:
+    for attempt in range(retries):
+        _throttle(url)
+        r = _session.get(url, params=params, timeout=timeout)
+        if r.status_code == 429 or r.status_code >= 500:
+            if attempt == retries - 1:
+                r.raise_for_status()
+            time.sleep(min(60.0, 5.0 * 2**attempt))
+            continue
+        r.raise_for_status()
+        return r.text
+    raise RuntimeError("unreachable")

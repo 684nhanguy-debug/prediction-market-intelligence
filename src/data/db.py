@@ -43,6 +43,19 @@ CREATE TABLE IF NOT EXISTS fill_tape (
 CREATE TABLE IF NOT EXISTS tape_fetch_log (ticker TEXT, decision_ts INTEGER, fetched_at TEXT,
     PRIMARY KEY (ticker, decision_ts));
 
+-- Intraday weather: market quotes at fixed local hours, station observations, official highs,
+-- and hourly forecasts issued ~24h ahead.
+CREATE TABLE IF NOT EXISTS intraday_quotes (
+    ticker TEXT, local_hour INTEGER, decision_ts INTEGER, market_prob REAL, yes_bid REAL, yes_ask REAL,
+    volume_day REAL, PRIMARY KEY (ticker, local_hour)
+);
+CREATE TABLE IF NOT EXISTS intraday_fetch_log (ticker TEXT PRIMARY KEY, fetched_at TEXT);
+CREATE TABLE IF NOT EXISTS station_obs (station TEXT, ts INTEGER, tmpf REAL, PRIMARY KEY (station, ts));
+CREATE TABLE IF NOT EXISTS cli_highs (series_ticker TEXT, day TEXT, high REAL, high_time TEXT,
+    PRIMARY KEY (series_ticker, day));
+CREATE TABLE IF NOT EXISTS hourly_forecasts (series_ticker TEXT, ts INTEGER, fc_prev1 REAL, fetched_at TEXT,
+    PRIMARY KEY (series_ticker, ts));
+
 -- Which markets' candles we've already downloaded (so pruned history isn't fetched again).
 CREATE TABLE IF NOT EXISTS candle_fetch_log (ticker TEXT PRIMARY KEY, fetched_upto INTEGER, fetched_at TEXT);
 
