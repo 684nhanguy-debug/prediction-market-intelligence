@@ -35,6 +35,14 @@ CREATE TABLE IF NOT EXISTS candles (
     PRIMARY KEY (ticker, end_ts)
 );
 
+-- Trade tape around each decision, summed by (hour after decision, buyer's side, price).
+CREATE TABLE IF NOT EXISTS fill_tape (
+    ticker TEXT, decision_ts INTEGER, hour_offset INTEGER, taker_side TEXT, price REAL, contracts REAL,
+    PRIMARY KEY (ticker, decision_ts, hour_offset, taker_side, price)
+);
+CREATE TABLE IF NOT EXISTS tape_fetch_log (ticker TEXT, decision_ts INTEGER, fetched_at TEXT,
+    PRIMARY KEY (ticker, decision_ts));
+
 -- Which markets' candles we've already downloaded (so pruned history isn't fetched again).
 CREATE TABLE IF NOT EXISTS candle_fetch_log (ticker TEXT PRIMARY KEY, fetched_upto INTEGER, fetched_at TEXT);
 
@@ -136,6 +144,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
                      ("expiration_value", "TEXT")]:
         if col not in have:
             conn.execute(f"ALTER TABLE markets ADD COLUMN {col} {typ}")
+    have = {r[1] for r in conn.execute("PRAGMA table_info(paper_trades)")}
+    for col, typ in [("requested_contracts", "INTEGER"), ("fill_status", "TEXT")]:
+        if col not in have:
+            conn.execute(f"ALTER TABLE paper_trades ADD COLUMN {col} {typ}")
     have = {r[1] for r in conn.execute("PRAGMA table_info(backtest_predictions)")}
     for col, typ in [("event_ticker", "TEXT"), ("detail", "TEXT")]:
         if col not in have:

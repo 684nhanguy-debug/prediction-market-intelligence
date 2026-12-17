@@ -22,14 +22,19 @@ import streamlit as st
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from src.backtest import metrics as M  # noqa: E402
+from src.models.threshold import event_month  # noqa: E402
 from src.signals.rules import longshot_bias_table  # noqa: E402
 
 DEFAULT_DB_URL = ("https://raw.githubusercontent.com/684nhanguy-debug/"
                   "prediction-market-intelligence/data/pmi.db.gz")
-MODEL_C, MARKET_C, FUND_C = "#257de0", "#f47230", "#00b894"   # validated categorical slots 1-3
-GOOD_C, BAD_C, GRID_C = "#008a17", "#ec4647", "rgba(128,128,128,0.18)"
+MODEL_C, MARKET_C, FUND_C = "#338ced", "#e76624", "#00a888"   # validated categorical slots 1-3 (dark steps)
+GOOD_C, BAD_C, GRID_C = "#0aac23", "#eb6263", "rgba(255,255,255,0.07)"
 
-st.set_page_config(page_title="Prediction Market Intelligence", page_icon="📈", layout="wide")
+st.set_page_config(page_title="Prediction Market Intelligence", page_icon="◆", layout="wide")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ui  # noqa: E402
+
+st.html(f"<style>{ui.CSS}</style>")
 
 
 @st.cache_resource(ttl=3600)
@@ -57,113 +62,153 @@ def q(sql: str) -> pd.DataFrame:
 def style(fig: go.Figure, height: int = 360, **kw) -> go.Figure:
     layout = dict(height=height, margin=dict(l=10, r=10, t=30, b=10), hovermode="x unified",
                   paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-                  legend=dict(orientation="h", y=1.08, x=0))
+                  font=dict(family="Inter, system-ui, sans-serif", color="#c3cad5", size=12),
+                  hoverlabel=dict(bgcolor="#151922", bordercolor="rgba(255,255,255,0.15)",
+                                  font=dict(color="#eef1f5")),
+                  legend=dict(orientation="h", y=1.1, x=0, bgcolor="rgba(0,0,0,0)"))
     fig.update_layout(**{**layout, **kw})
     fig.update_xaxes(gridcolor=GRID_C, zeroline=False)
     fig.update_yaxes(gridcolor=GRID_C, zeroline=False)
     return fig
 
 
-st.title("Prediction Market Intelligence Engine")
-st.caption("My own probabilities for Kalshi event contracts (sports, economics, weather, politics) vs. the market's. **Paper trading only**, "
-           "nothing here is financial advice.")
-
 metrics = q("SELECT scope, metric, value, run_at FROM backtest_metrics")
 mget = lambda s, k: metrics.loc[(metrics.scope == s) & (metrics.metric == k), "value"].squeeze() \
     if not metrics.empty and ((metrics.scope == s) & (metrics.metric == k)).any() else np.nan
 last_run = q("SELECT MAX(as_of) AS t FROM predictions")["t"].iloc[0]
-st.caption(f"Last pipeline run: {last_run or 'n/a'} UTC · backtest run: "
-           f"{metrics['run_at'].iloc[0] if len(metrics) else 'n/a'} UTC")
+updated = pd.Timestamp(last_run).tz_convert("America/New_York").strftime("%b %-d, %-I:%M %p ET") if last_run else "n/a"
+st.html(ui.hero("Prediction Market Intelligence",
+                "My probabilities for Kalshi contracts vs. the market's: sports, economics, weather, politics. "
+                "Paper trading only.", f"Updated {updated}"))
 
-tab_today, tab_perf, tab_sig, tab_about = st.tabs(["Today's mispricings", "Performance", "Signals", "Method & data"])
+tab_today, tab_perf, tab_sig, tab_about = st.tabs(["Live board", "Performance", "Signals", "Method & data"])
 
-# ------------------------------------------------------------------ TODAY
+CATEGORIES = ["Sports", "Economics", "Weather", "Politics"]
+
+
+def event_date(iso: str) -> str:
+    return pd.Timestamp(iso).tz_convert("America/New_York").strftime("%a %b %-d")
+
+
+# ------------------------------------------------------------------ LIVE BOARD
 with tab_today:
-    preds = q("""SELECT p.*, m.title, m.yes_sub_title, m.close_time FROM predictions p
-                 JOIN markets m USING(ticker)
+    preds = q("""SELECT p.*, m.title, m.yes_sub_title, m.close_time, m.event_ticker, m.floor_strike, m.cap_strike,
+                        g.home, g.away, g.home_name, g.away_name
+                 FROM predictions p JOIN markets m USING(ticker)
+                 LEFT JOIN market_game_map mg USING(ticker) LEFT JOIN games g ON g.game_id = mg.game_id
                  WHERE p.as_of = (SELECT MAX(as_of) FROM predictions)""")
+    positions = q("""SELECT t.*, m.title FROM paper_trades t JOIN markets m USING(ticker)
+                     WHERE t.mode LIKE 'live:%' AND t.status='open' AND t.contracts > 0
+                     ORDER BY ABS(t.edge) DESC""")
     if preds.empty:
-        st.info("No open markets were priced on the last run.")
+        st.html(ui.grid([], "No open markets were priced on the last run."))
     else:
         preds["factors_d"] = preds["factors"].apply(json.loads)
-        preds["matchup"] = preds["factors_d"].apply(lambda d: d.get("matchup") or d.get("label"))
-        preds["league"] = preds["factors_d"].apply(lambda d: d["league"].upper())
-        preds["start"] = pd.to_datetime(preds["factors_d"].apply(lambda d: d["start_time"]), utc=True, format="ISO8601")
-        f0, f1, f2 = st.columns([1.3, 1, 2])
-        source = f0.radio("Measure edge with", ["Blend (market-anchored)", "Stats-only model"],
-                          help="The blend is what the main strategy trades. The stats-only model shows where "
-                               "my raw model disagrees with the market (it loses money when trusted outright).")
-        thr = f1.slider("Edge threshold (percentage points)", 1, 25, 5) / 100
-        cats = sorted(preds["category"].unique())
-        cat = f2.multiselect("Category", cats, default=cats)
-        view = preds[preds["category"].isin(cat)].copy()
-        if source == "Stats-only model":
+        c0, c1, c2 = st.columns([2.2, 1.4, 1.2])
+        cat_pick = c0.segmented_control("Category", ["All"] + CATEGORIES, default="All", label_visibility="collapsed")
+        source = c1.segmented_control("Edge source", ["Blend", "Stats-only"], default="Blend",
+                                      label_visibility="collapsed",
+                                      help="Blend = what the main strategy trades (anchored to the market). "
+                                           "Stats-only = where my raw model disagrees (loses money if trusted outright).")
+        thr = c2.slider("Edge threshold (percentage points)", 1, 25, 5,
+                        help="Highlight markets where |mine − market| exceeds this many percentage points") / 100
+        view = preds.copy()
+        if source == "Stats-only":
             view["model_prob"] = view["factors_d"].apply(lambda d: d["fundamental_prob"])
             view["edge"] = view["model_prob"] - view["market_prob"]
-        view["abs_edge"] = view["edge"].abs()
-        flagged = view[view["abs_edge"] > thr].sort_values("abs_edge", ascending=False)
+        if cat_pick and cat_pick != "All":
+            view = view[view["category"] == cat_pick.lower()]
+        flagged = view[view["edge"].abs() > thr]
 
-        c1, c2, c3 = st.columns(3)
-        c1.metric("Open markets priced", len(view))
-        c2.metric(f"Flagged (|edge| > {thr:.0%})", len(flagged))
-        c3.metric("Largest edge", f"{view['abs_edge'].max():.1%}" if len(view) else "-")
+        verdict = mget("confidence:longshot_fade@realistic", "verdict_code")
+        verdict_txt = {2: "Real edge", 1: "Inconclusive", 0: "No edge"}.get(int(verdict) if pd.notna(verdict) else -1, "—")
+        st.html(ui.kpi_row([
+            ui.kpi("Markets priced", f"{len(view):,}", f"{view['category'].nunique()} categories · live from Kalshi"),
+            ui.kpi(f"Edges over {thr * 100:.0f} pts", f"{len(flagged):,}", f"measured with {source.lower()} model",
+                   accent="rgba(51,140,237,0.30)" if len(flagged) else None),
+            ui.kpi("Paper positions", f"{len(positions):,}", f"${positions['cost'].sum():,.0f} at risk" if len(positions) else "none open"),
+            ui.kpi("Longshot edge", verdict_txt, "backtest, realistic fills",
+                   accent="rgba(10,172,35,0.30)" if verdict_txt == "Real edge" else None),
+        ]))
+        st.html(ui.legend())
 
-        def pick(r):
-            if r["category"] != "sports":
-                return f"BUY {'YES' if r['edge'] > 0 else 'NO'}: {r['title']}"
-            home = r["yes_sub_title"]
-            return f"BUY YES {home} wins" if r["edge"] > 0 else f"BUY NO (= {r['matchup'].split(' @ ')[0]} wins)"
+        def sports_cards(df):
+            df = df.assign(start=pd.to_datetime(df["factors_d"].apply(lambda d: d["start_time"]), utc=True, format="ISO8601"),
+                           flag=df["edge"].abs() > thr).sort_values(["flag", "start"], ascending=[False, True]).head(12)
+            return [ui.sports_card({
+                "league": r.factors_d["league"], "start": r.start, "home": r.home, "away": r.away,
+                "home_name": r.home_name, "away_name": r.away_name, "model_prob": r.model_prob,
+                "market_prob": r.market_prob, "edge": r.edge, "factors": r.factors_d.get("model", []),
+                "home_ctx": r.factors_d.get("home"), "away_ctx": r.factors_d.get("away")}, thr)
+                for r in df.itertuples() if isinstance(r.home, str)]
 
-        if flagged.empty:
-            st.success("No market clears the threshold today: the blend agrees with the crowd, which is the usual "
-                       "case (see Performance). Switch to the stats-only model to see where my raw model disagrees.")
-        for _, r in flagged.iterrows():
-            f = r["factors_d"]
-            with st.container(border=True):
-                a, b, c, d = st.columns([3, 1, 1, 1])
-                a.markdown(f"**{r['matchup']}** · {r['league']} · {r['start'].strftime('%a %b %d %H:%M')} UTC  \n"
-                           f"Market: *{r['title']}* · `{r['ticker']}`  \n**Paper pick:** {pick(r)}")
-                b.metric("My prob.", f"{r['model_prob']:.1%}")
-                c.metric("Market", f"{r['market_prob']:.1%}")
-                d.metric("Edge", f"{r['edge']:+.1%}")
-                if f.get("kind") == "threshold":
-                    with st.expander("Why? The forecast behind it"):
-                        det = f["detail"]
-                        st.markdown(f"**{det['label']}** · forecast mean **{det['mu']:.3g}**, uncertainty (1 s.d.) "
-                                    f"**{det['sigma']:.3g}** → P(YES) from the distribution: **{f['fundamental_prob']:.1%}**. "
-                                    f"Blend weights (log-odds): market {f['blend_weights']['market']:.2f}, "
-                                    f"model {f['blend_weights']['model']:.2f}.")
-                        st.json({k: v for k, v in det.items() if k not in ("label",)}, expanded=False)
-                        st.markdown(f"Source: [Kalshi]({f['kalshi_url']})")
-                    continue
-                with st.expander("Why? Factors, injuries & news"):
-                    fac = pd.DataFrame(f["model"])
-                    fac["pushes toward"] = np.where(fac["impact"] > 0, f"{r['yes_sub_title']} (YES)", "opponent (NO)")
-                    st.markdown(f"Stats-only model: **{f['fundamental_prob']:.1%}** home win. Blend weights "
-                                f"(log-odds): market {f['blend_weights']['market']:.2f}, model {f['blend_weights']['model']:.2f}.")
-                    st.dataframe(fac, hide_index=True, width="stretch")
-                    for side in ("home", "away"):
-                        ctx = f[side]
-                        st.markdown(f"**{side.title()}**: {ctx['injuries_out']} players listed *Out* · "
-                                    f"news sentiment (3d VADER): {ctx['news_sentiment'] if ctx['news_sentiment'] is not None else 'n/a'} "
-                                    f"from {ctx['news_count']} headlines")
-                        for n in ctx["news_flags"]:
-                            st.markdown(f"- [{n['title']}]({n['link']}) · `{n['flags']}`")
-                    st.markdown(f"Sources: [Kalshi]({f['kalshi_url']}) · "
-                                f"[ESPN game page](https://www.espn.com/{f['league']}/game/_/gameId/{f['espn_game_id']})")
-        ls = q("""SELECT t.ticker, m.title, t.side, t.price, t.contracts, t.cost, t.market_prob,
-                         t.model_prob AS adjusted_prob, t.edge FROM paper_trades t JOIN markets m USING(ticker)
-                  WHERE t.mode='live:longshot_fade' AND t.status='open' ORDER BY ABS(t.edge) DESC""")
-        st.markdown(f"**Longshot-fade paper positions open now** ({len(ls)}): the rules-based strategy that "
-                    "was profitable in the backtest. It sells overpriced longshots / buys underpriced favorites.")
-        if len(ls):
-            st.dataframe(ls, hide_index=True, width="stretch",
-                         column_config={k: st.column_config.NumberColumn(format="%.3f")
-                                        for k in ["price", "market_prob", "adjusted_prob", "edge"]}
-                         | {"cost": st.column_config.NumberColumn(format="$%.2f")})
-        with st.expander(f"All {len(view)} priced markets"):
-            st.dataframe(view[["matchup", "league", "start", "yes_sub_title", "model_prob", "market_prob", "edge",
-                               "yes_bid", "yes_ask"]].sort_values("start"), hide_index=True, width="stretch",
+        def threshold_cards(df):
+            cards = []
+            events = []
+            for ev, g in df.groupby("event_ticker"):
+                g = g.sort_values(["floor_strike", "cap_strike"], na_position="first")
+                live = g[(g["market_prob"] > 0.03) & (g["market_prob"] < 0.97)]
+                rows = (live if len(live) >= 2 else g.nlargest(4, "market_prob")).head(5)
+                det = rows.iloc[0]["factors_d"]["detail"]
+                extra = []
+                if det.get("nws_forecast") is not None:
+                    extra.append(f"NWS {det['nws_forecast']:.0f}°")
+                if det.get("last_value") is not None and "approval" in det["label"].lower():
+                    extra.append(f"last reading {det['last_value']:.1f}")
+                elif det.get("last_month"):
+                    extra.append(f"last {pd.Timestamp(det['last_month']).strftime('%b')}: "
+                                 f"{ui._fmt_value(det['label'], det['last_value'])}")
+                label = det["label"]
+                ref = event_month(ev) if g.iloc[0]["category"] == "economics" else None
+                if ref is not None:
+                    label = f"{label} · {ref.strftime('%b %Y')}"
+                events.append((g["edge"].abs().max(), g.iloc[0]["close_time"], {
+                    "label": label, "date_label": event_date(g.iloc[0]["close_time"]),
+                    "mu": det["mu"], "sigma": det["sigma"], "extra": " · ".join(extra),
+                    "rows": [{"label": r.yes_sub_title, "mine": r.model_prob, "market": r.market_prob,
+                              "edge": r.edge} for r in rows.itertuples()]}))
+            events.sort(key=lambda e: (0 if e[0] > thr else 1, e[1]))  # flagged first, then soonest
+            return [ui.threshold_card(e[2], thr) for e in events[:12]]
+
+        for cat in CATEGORIES:
+            if cat_pick not in ("All", cat, None):
+                continue
+            df = view[view["category"] == cat.lower()]
+            if df.empty:
+                continue
+            st.html(f'<div class="pmi pmi-section">{cat} <span style="color:#6f7785;font-weight:500">· '
+                    f'{len(df)} markets</span></div>')
+            st.html(ui.grid(sports_cards(df) if cat == "Sports" else threshold_cards(df)))
+
+        st.html('<div class="pmi pmi-section">Open paper positions '
+                '<span style="color:#6f7785;font-weight:500">· longshot fade</span></div>')
+        st.html(ui.grid([ui.position_card(r) for r in positions.head(12).to_dict("records")],
+                        "No open paper positions. Strategies only trade once their backtest edge is confirmed."))
+
+        with st.expander("Why does the model think that? Factor breakdown for any market"):
+            sports_v = view[view["category"] == "sports"].dropna(subset=["home"])
+            if len(sports_v):
+                opts = {f"{r.away} @ {r.home} · {r.factors_d['league'].upper()}": r for r in sports_v.itertuples()}
+                pick = st.selectbox("Game", list(opts))
+                r = opts[pick]
+                f = r.factors_d
+                fac = pd.DataFrame(f["model"]).rename(columns={"impact": "impact (log-odds)"})
+                st.markdown(f"Stats-only model: **{f['fundamental_prob']:.1%}** home win · blend weight on my model "
+                            f"**{f['blend_weights']['model']:.2f}** (the rest is the market price).")
+                st.dataframe(fac, hide_index=True, width="stretch")
+                for side in ("away", "home"):
+                    ctx = f[side]
+                    st.markdown(f"**{side.title()}**: {ctx['injuries_out']} listed *Out* · news tone (3 days) "
+                                f"{ctx['news_sentiment'] if ctx['news_sentiment'] is not None else 'n/a'} "
+                                f"from {ctx['news_count']} headlines")
+                    for n in ctx["news_flags"]:
+                        st.markdown(f"- [{n['title']}]({n['link']}) · `{n['flags']}`")
+                st.markdown(f"[Kalshi]({f['kalshi_url']}) · "
+                            f"[ESPN game page](https://www.espn.com/{f['league']}/game/_/gameId/{f['espn_game_id']})")
+        with st.expander(f"All {len(view)} priced markets (table)"):
+            st.dataframe(view[["ticker", "category", "title", "model_prob", "market_prob", "edge", "yes_bid",
+                               "yes_ask"]].sort_values("edge", key=abs, ascending=False),
+                         hide_index=True, width="stretch",
                          column_config={k: st.column_config.NumberColumn(format="%.3f") for k in
                                         ["model_prob", "market_prob", "edge", "yes_bid", "yes_ask"]})
 
@@ -174,40 +219,88 @@ STRATS = {"blend": ("Blend (market-anchored)", MODEL_C),
 
 with tab_perf:
     bt = q("SELECT * FROM backtest_predictions")
-    st.subheader("Walk-forward backtest (out-of-sample)")
     if bt.empty:
-        st.info("Backtest has not run yet.")
+        st.html(ui.grid([], "Backtest has not run yet."))
     else:
-        c = st.columns(4)
-        c[0].metric("Markets tested", f"{int(mget('all', 'markets')):,}")
-        c[1].metric("Brier: mine (blend)", f"{mget('all', 'brier_model'):.4f}",
-                    f"{mget('all', 'brier_model') - mget('all', 'brier_market'):+.4f} vs market", delta_color="inverse")
-        c[2].metric("Brier: market", f"{mget('all', 'brier_market'):.4f}")
-        c[3].metric("Brier: stats-only model", f"{mget('all', 'brier_fundamental'):.4f}")
-
-        st.markdown("**Strategies** (same markets, $10,000 paper bankroll each, after fees and spread)")
+        gap = mget("all", "blend_brier_gap")
+        st.html(ui.kpi_row([
+            ui.kpi("Markets backtested", f"{int(mget('all', 'markets')):,}",
+                   f"{pd.to_datetime(bt['decision_ts'], format='ISO8601').min():%b %Y} – "
+                   f"{pd.to_datetime(bt['decision_ts'], format='ISO8601').max():%b %Y} · out-of-sample"),
+            ui.kpi("Brier · mine", f"{mget('all', 'brier_model'):.4f}", "blend, lower is better", accent="rgba(51,140,237,0.28)"),
+            ui.kpi("Brier · market", f"{mget('all', 'brier_market'):.4f}", "Kalshi mid-price at decision"),
+            ui.kpi("Mine vs. market", f"{gap:+.4f}" if pd.notna(gap) else "–",
+                   (f"95% range {mget('all', 'blend_gap_ci_low'):+.4f} to {mget('all', 'blend_gap_ci_high'):+.4f}"
+                    if pd.notna(gap) else "Brier difference")),
+        ]))
+        cards = []
+        blurbs = {"blend": "Market price, nudged by my model only as far as history justifies",
+                  "raw_model": "Trusts my stats model outright against the market",
+                  "longshot_fade": "Fades the favorite-longshot bias measured on earlier markets"}
+        for k, (label, color) in STRATS.items():
+            sc, cc = f"strategy:{k}@realistic", f"confidence:{k}@realistic"
+            cards.append(ui.strategy_card(label, blurbs[k], {
+                "total_return": mget(sc, "total_return"), "trades": mget(sc, "trades"),
+                "win_rate": mget(sc, "win_rate"), "sharpe": mget(sc, "sharpe"), "max_drawdown": mget(sc, "max_drawdown"),
+                "roi_low": mget(cc, "roi_ci_low"), "roi_high": mget(cc, "roi_ci_high"),
+                "verdict": int(mget(cc, "verdict_code")) if pd.notna(mget(cc, "verdict_code")) else None}, color))
+        st.html('<div class="pmi pmi-section">Strategies · realistic fills, $10,000 paper bankroll each</div>')
+        st.html(ui.grid(cards))
+        st.html('<div class="pmi pmi-section">Details by fill model</div>')
+        FILLS = {"Realistic": "realistic", "Strict": "strict", "Ideal (every order fills)": "ideal"}
+        fill_label = st.radio(
+            "Fill model", list(FILLS), horizontal=True,
+            help="Ideal: every order fills in full at the quoted price (optimistic). Realistic: an order fills "
+                 "only up to 25% of the contracts other buyers actually bought on the same side at our price "
+                 "or better in the next 2 hours (from Kalshi's trade history). Strict: 10% within 1 hour.")
+        fk = FILLS[fill_label]
         srows = []
         for k, (label, _) in STRATS.items():
-            sc = f"strategy:{k}"
-            srows.append({"strategy": label, "trades": mget(sc, "trades"), "win rate": mget(sc, "win_rate"),
+            sc = f"strategy:{k}@{fk}"
+            srows.append({"strategy": label, "orders": mget(sc, "orders"), "filled trades": mget(sc, "trades"),
+                          "fill rate": mget(sc, "fill_rate"), "win rate": mget(sc, "win_rate"),
                           "ROI on stake": mget(sc, "roi"), "total return": mget(sc, "total_return"),
                           "max drawdown": mget(sc, "max_drawdown"), "Sharpe": mget(sc, "sharpe"),
                           "Sortino": mget(sc, "sortino"), "fees $": mget(sc, "fees")})
         pct = st.column_config.NumberColumn(format="percent")
         st.dataframe(pd.DataFrame(srows), hide_index=True, width="stretch",
                      column_config={"win rate": pct, "ROI on stake": pct, "total return": pct, "max drawdown": pct,
-                                    "trades": st.column_config.NumberColumn(format="%d"),
+                                    "fill rate": pct,
+                                    "orders": st.column_config.NumberColumn(format="%d"),
+                                    "filled trades": st.column_config.NumberColumn(format="%d"),
                                     "Sharpe": st.column_config.NumberColumn(format="%.2f"),
                                     "Sortino": st.column_config.NumberColumn(format="%.2f"),
                                     "fees $": st.column_config.NumberColumn(format="$%.0f")})
 
+        st.markdown("**Is the edge real?** 95% range for ROI from resampling whole trading days "
+                    "(same-day bets aren't independent), plus how many quarters were profitable.")
+        verdicts = {2: "✅ Real edge", 1: "⚠️ Inconclusive", 0: "❌ No edge"}
+        crow = []
+        for k, (label, _) in STRATS.items():
+            for fname, fkey in FILLS.items():
+                sc = f"confidence:{k}@{fkey}"
+                if pd.isna(mget(sc, "trades")) or not mget(sc, "trades"):
+                    crow.append({"strategy": label, "fills": fname, "trades": 0, "verdict": verdicts[0]})
+                    continue
+                crow.append({"strategy": label, "fills": fname, "trades": mget(sc, "trades"),
+                             "ROI": mget(sc, "roi"), "ROI low (2.5%)": mget(sc, "roi_ci_low"),
+                             "ROI high (97.5%)": mget(sc, "roi_ci_high"), "P(loss)": mget(sc, "p_loss"),
+                             "profitable quarters": f"{int(mget(sc, 'periods_positive'))}/{int(mget(sc, 'periods_counted'))}",
+                             "verdict": verdicts.get(int(mget(sc, "verdict_code")), "?")})
+        st.dataframe(pd.DataFrame(crow), hide_index=True, width="stretch",
+                     column_config={"ROI": pct, "ROI low (2.5%)": pct, "ROI high (97.5%)": pct, "P(loss)": pct,
+                                    "trades": st.column_config.NumberColumn(format="%d")})
+        st.caption("Verdict rules: 'Real edge' needs 100+ filled trades, a 95% range entirely above 0, and "
+                   "profit in at least 60% of quarters with 20+ trades. Only strategies with a real edge "
+                   "under realistic fills paper-trade live.")
+
         trades = q("SELECT * FROM paper_trades WHERE mode LIKE 'backtest:%'")
         left, right = st.columns(2)
         with left:
-            st.markdown("**Paper P&L by strategy**")
+            st.markdown(f"**Paper P&L by strategy** ({fill_label.split(' (')[0].lower()} fills)")
             fig = go.Figure()
             for k, (label, color) in STRATS.items():
-                t = trades[trades["mode"] == f"backtest:{k}"]
+                t = trades[(trades["mode"] == f"backtest:{k}@{fk}") & (trades["contracts"] > 0)]
                 if t.empty:
                     continue
                 t = t.assign(closed=pd.to_datetime(t["closed_at"], utc=True, format="ISO8601")).sort_values("closed")
@@ -219,6 +312,18 @@ with tab_perf:
                 st.info("No strategy traded yet.")
             else:
                 st.plotly_chart(style(fig, yaxis_title="Bankroll ($)"), width="stretch")
+            per = metrics[metrics["scope"].str.startswith(f"period:longshot_fade@{fk}:")]
+            if len(per):
+                pv = per.pivot_table(index="scope", columns="metric", values="value").reset_index()
+                pv["quarter"] = pv["scope"].str.rsplit(":", n=1).str[-1]
+                pv = pv.sort_values("quarter")
+                st.html("<div class='pmi pmi-section'>Longshot fade: ROI by quarter</div>")
+                fig = go.Figure(go.Bar(x=pv["quarter"], y=pv["roi"] * 100,
+                                       marker=dict(color=np.where(pv["roi"] >= 0, GOOD_C, BAD_C), cornerradius=4),
+                                       customdata=np.c_[pv["trades"], pv["pnl"]],
+                                       hovertemplate="%{x}: ROI %{y:+.1f}%<br>%{customdata[0]:.0f} trades, "
+                                                     "P&L $%{customdata[1]:,.0f}<extra></extra>"))
+                st.plotly_chart(style(fig, 240, hovermode="closest", yaxis_title="ROI on stake (%)"), width="stretch")
         with right:
             st.markdown("**Calibration** (when it says 70%, does it happen 70% of the time?)")
             fig = go.Figure()
@@ -244,15 +349,15 @@ with tab_perf:
                          "Brier (blend)": mget(scope, "brier_model"), "Brier (market)": mget(scope, "brier_market"),
                          "Brier (stats only)": mget(scope, "brier_fundamental"),
                          "Log loss (blend)": mget(scope, "logloss_model"), "Log loss (market)": mget(scope, "logloss_market"),
-                         "longshot-fade P&L $": mget(f"strategy:longshot_fade:{scope}", "pnl"),
-                         "raw-model P&L $": mget(f"strategy:raw_model:{scope}", "pnl")})
+                         "longshot-fade P&L $ (realistic)": mget(f"strategy:longshot_fade@realistic:{scope}", "pnl"),
+                         "raw-model P&L $ (realistic)": mget(f"strategy:raw_model@realistic:{scope}", "pnl")})
         f4 = st.column_config.NumberColumn(format="%.4f")
         st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch",
                      column_config={k: f4 for k in ["Brier (blend)", "Brier (market)", "Brier (stats only)",
                                                     "Log loss (blend)", "Log loss (market)"]}
                      | {"markets": st.column_config.NumberColumn(format="%d"),
-                        "longshot-fade P&L $": st.column_config.NumberColumn(format="$%.0f"),
-                        "raw-model P&L $": st.column_config.NumberColumn(format="$%.0f")})
+                        "longshot-fade P&L $ (realistic)": st.column_config.NumberColumn(format="$%.0f"),
+                        "raw-model P&L $ (realistic)": st.column_config.NumberColumn(format="$%.0f")})
 
         st.markdown("**Rolling Brier score** (300-market window, lower is better)")
         b = bt.assign(t=pd.to_datetime(bt["decision_ts"], utc=True, format="ISO8601")).sort_values("t")
@@ -266,21 +371,23 @@ with tab_perf:
 
         if not trades.empty:
             with st.expander(f"All {len(trades):,} backtest trades"):
-                st.dataframe(trades[["mode", "ticker", "opened_at", "side", "contracts", "price", "fee", "cost",
+                st.dataframe(trades[["mode", "ticker", "opened_at", "side", "requested_contracts", "contracts",
+                                 "fill_status", "price", "fee", "cost",
                                      "model_prob", "market_prob", "edge", "result", "pnl"]]
                              .sort_values("opened_at", ascending=False), hide_index=True, width="stretch")
 
     live = q("SELECT * FROM paper_trades WHERE mode LIKE 'live:%' ORDER BY opened_at DESC")
-    st.subheader("Live paper portfolios (forward test since launch)")
+    st.html("<div class='pmi pmi-section'>Live paper portfolios (forward test since launch)</div>")
     if live.empty:
         st.info("No live paper trades yet. They appear as the daily job finds edges.")
     else:
         for k in ("blend", "longshot_fade"):
             lv = live[live["mode"] == f"live:{k}"]
-            s_ = lv[lv["status"] == "settled"]
+            s_ = lv[(lv["status"] == "settled") & (lv["contracts"] > 0)]
             c = st.columns(5)
             c[0].markdown(f"**{STRATS[k][0]}**")
-            c[1].metric("Trades", len(lv)); c[2].metric("Open", int((lv["status"] == "open").sum()))
+            c[1].metric("Orders (unfilled)", f"{len(lv)} ({int((lv['status'] == 'unfilled').sum())})")
+            c[2].metric("Open", int((lv["status"] == "open").sum()))
             c[3].metric("Realized P&L", f"${s_['pnl'].sum():,.2f}")
             c[4].metric("Win rate", f"{(s_['pnl'] > 0).mean():.0%}" if len(s_) else "-")
         st.dataframe(live.drop(columns=["trade_id"]), hide_index=True, width="stretch")
@@ -289,7 +396,7 @@ with tab_perf:
 with tab_sig:
     sig = q("""SELECT s.*, m.title, m.yes_sub_title FROM signals s JOIN markets m USING(ticker)
                WHERE s.as_of = (SELECT MAX(as_of) FROM signals)""")
-    st.subheader("Rules-based signals on today's open markets")
+    st.html("<div class='pmi pmi-section'>Rules-based signals on today's open markets</div>")
     if sig.empty:
         st.info("No signals fired on the last run.")
     else:
@@ -304,7 +411,7 @@ with tab_sig:
                 st.markdown(f"**{label}**")
                 st.dataframe(sub[["ticker", "title", "detail", "value"]], hide_index=True, width="stretch")
 
-    st.subheader("Does the favorite-longshot bias exist on Kalshi?")
+    st.html("<div class='pmi pmi-section'>Does the favorite-longshot bias exist on Kalshi?</div>")
     bt = q("SELECT market_prob, outcome FROM backtest_predictions")
     if len(bt):
         both = pd.concat([bt.rename(columns={"market_prob": "p", "outcome": "y"}),

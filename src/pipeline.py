@@ -24,7 +24,7 @@ from src.features.market import market_state
 from src.features.matching import build_market_game_map
 from src.models.sports import FundamentalModel, MarketBlend
 from src.signals.rules import evaluate_signals
-from src.trading.sizing import decide_trade, settle
+from src.trading.sizing import decide_trade, kalshi_fee, settle
 
 LIVE_STATUSES = ("active", "open", "initialized")
 
@@ -204,9 +204,44 @@ def longshot_adjust(q: float, bt: pd.DataFrame, min_obs: int = 100) -> float:
     return float(np.clip(q + (won[mask].mean() - prices[mask].mean()), 0.005, 0.995))
 
 
+def check_live_fills(conn) -> None:
+    """Apply the realistic fill model to live paper trades once 2h of trade tape exists after them."""
+    from src.data.tape import aggregate, fetch_trades
+    from src.trading.fills import FILL_MODELS, fillable_contracts
+    model = FILL_MODELS["realistic"]
+    pending = read_sql(conn, """SELECT * FROM paper_trades WHERE mode LIKE 'live:%' AND status='open'
+                                AND fill_status IS NULL""")
+    now = int(time.time())
+    for r in pending.itertuples(index=False):
+        opened = int(pd.Timestamp(r.opened_at).timestamp())
+        if now < opened + model.hours * 3600:
+            continue  # not enough tape yet; check on the next run
+        tape = pd.DataFrame(aggregate(r.ticker, opened, fetch_trades(r.ticker, opened, opened + model.hours * 3600,
+                                                                     historical=False)))
+        avail = fillable_contracts(tape if len(tape) else None, r.side, r.price, model)
+        n = int(min(r.contracts, avail))
+        if n < 1:
+            conn.execute("""UPDATE paper_trades SET status='unfilled', fill_status='unfilled', requested_contracts=?,
+                            contracts=0, fee=0, cost=0, pnl=0, payout=0 WHERE trade_id=?""", (r.contracts, r.trade_id))
+        else:
+            fee = kalshi_fee(n, r.price)
+            conn.execute("""UPDATE paper_trades SET fill_status=?, requested_contracts=?, contracts=?, fee=?, cost=?
+                            WHERE trade_id=?""",
+                         ("filled" if n == r.contracts else "partial", r.contracts, n, fee, n * r.price + fee, r.trade_id))
+    conn.commit()
+
+
+def strategy_verified(conn, name: str) -> bool:
+    """Only paper-trade live with strategies whose backtest edge is 'real' under realistic fills."""
+    row = conn.execute("SELECT value FROM backtest_metrics WHERE scope=? AND metric='verdict_code'",
+                       (f"confidence:{name}@realistic",)).fetchone()
+    return bool(row and row[0] == 2)
+
+
 def settle_live_trades(conn) -> None:
+    check_live_fills(conn)
     open_t = read_sql(conn, """SELECT t.*, m.result AS mres FROM paper_trades t JOIN markets m USING(ticker)
-                               WHERE t.mode LIKE 'live%' AND t.status='open'""")
+                               WHERE t.mode LIKE 'live%' AND t.status='open' AND t.contracts > 0""")
     for r in open_t.itertuples(index=False):
         if r.mres in ("yes", "no"):
             payout, pnl = settle(r.side, r.contracts, r.cost, r.mres == "yes")
@@ -229,6 +264,9 @@ def live_paper_trade(conn, preds: pd.DataFrame) -> None:
     ev = lambda t: t.rsplit("-", 1)[0]
     for name, (col, thr, needs_blend) in strategies.items():
         mode = f"live:{name}"
+        if not strategy_verified(conn, name):
+            log(f"live paper trading skipped ({name}): backtest edge not confirmed under realistic fills")
+            continue
         trades = read_sql(conn, "SELECT * FROM paper_trades WHERE mode=?", (mode,))
         is_open = trades["status"] == "open" if len(trades) else pd.Series(dtype=bool)
         realized = trades.loc[trades["status"] == "settled", "pnl"].sum() if len(trades) else 0.0
@@ -288,8 +326,8 @@ def main() -> None:
         ingest(conn, full_history=(args.mode == "backfill"))
     log("running walk-forward backtest")
     summary = run_backtest(conn)
-    for k in ("all", "strategy:blend", "strategy:raw_model", "strategy:longshot_fade"):
-        log(f"{k}: {json.dumps(summary.get(k, {}), default=float)}")
+    from src.backtest.walkforward import print_summary
+    print_summary({k: v for k, v in summary.items() if ":" not in k or k.count(":") == 1})
     if args.mode != "backtest":
         live_paper_trade(conn, predict_live(conn))
     prune_candles(conn)

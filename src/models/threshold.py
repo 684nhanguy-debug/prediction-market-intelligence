@@ -73,11 +73,13 @@ def transform(levels: pd.Series, kind: str) -> pd.Series:
 
 
 def _point_forecast(y: pd.Series, kind: str, h: int) -> float:
-    """Simple, transparent forecasts: mean-reverting averages for changes, damped trend for levels."""
+    """Chosen by ablation (scripts/ablation_econ.py) on 2,336 Kalshi macro markets: for monthly
+    changes (CPI MoM, payrolls) the trailing 12-month average beat 3-month, last-value and blended
+    rules (Brier 0.1095 vs 0.1126 before); for levels (unemployment) "no change" beat a damped trend
+    in both halves of the test period. Simple and stable wins over reactive here."""
     if kind in ("mom", "diff_jobs"):
-        return float(0.6 * y.tail(3).mean() + 0.4 * y.tail(12).mean())
-    trend = (y.iloc[-1] - y.iloc[-4]) / 3 if len(y) >= 4 else 0.0
-    return float(y.iloc[-1] + 0.5 * trend * h)
+        return float(y.tail(12).mean())
+    return float(y.iloc[-1])
 
 
 def _yoy_forecast(levels: pd.Series, h: int) -> float:
@@ -137,7 +139,9 @@ def econ_forecast(levels: pd.Series, kind: str, target: pd.Timestamp, decision: 
 def weather_forecast(raw_high: float, past_errors: pd.Series) -> dict:
     """raw_high: model forecast of the daily high. past_errors: (actual - forecast) for earlier days,
     used to correct the station's bias and size the uncertainty."""
-    e = past_errors.dropna().tail(90)
+    # 30 days won the ablation (scripts/ablation_weather.py): Brier 0.1327 vs 0.1353 for 90 days and
+    # 0.1477 with no bias correction, better in both halves of the test period.
+    e = past_errors.dropna().tail(30)
     if len(e) >= 20:
         bias, sigma = float(e.mean()), float(max(e.std(), 1.0))
     else:

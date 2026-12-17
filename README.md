@@ -11,37 +11,45 @@ live tracking.** Sports · economics · weather · politics. Free data only. Pap
 ## Results (walk-forward, out-of-sample)
 
 <!-- RESULTS:START -->
-Out-of-sample window: **2023-05-09 → 2026-12-17**, **10,476 resolved Kalshi markets**. Run at 2026-12-17T10:43:54Z UTC.
+Out-of-sample window: **2023-05-09 → 2026-12-17**, **10,256 resolved Kalshi markets**. Run at 2026-12-17T22:27:51Z UTC.
 
 **Forecast accuracy** (Brier score, lower is better)
 
 | Scope | Markets | Mine (blend) | Market | Stats-only model |
 |---|---:|---:|---:|---:|
-| **All** | 10,476 | 0.1318 | 0.1318 | 0.1707 |
-| ECONOMICS | 571 | 0.0974 | 0.0974 | 0.1727 |
+| **All** | 10,256 | 0.1342 | 0.1342 | 0.1711 |
+| ECONOMICS | 573 | 0.0976 | 0.0971 | 0.1701 |
 | POLITICS | 481 | 0.0624 | 0.0624 | 0.1138 |
-| SPORTS | 2,490 | 0.2067 | 0.2066 | 0.2164 |
-| WEATHER | 6,934 | 0.1126 | 0.1126 | 0.1581 |
+| SPORTS | 2,490 | 0.2067 | 0.2066 | 0.2169 |
+| WEATHER | 6,712 | 0.1156 | 0.1156 | 0.1583 |
 | KXAPRPOTUS | 481 | 0.0624 | 0.0624 | 0.1138 |
-| KXCPI | 104 | 0.0686 | 0.0685 | 0.1794 |
-| KXCPICORE | 73 | 0.1142 | 0.1142 | 0.1380 |
-| KXCPIYOY | 157 | 0.0534 | 0.0533 | 0.2110 |
-| KXHIGHAUS | 1,786 | 0.1088 | 0.1088 | 0.1464 |
-| KXHIGHCHI | 1,847 | 0.1132 | 0.1132 | 0.1579 |
-| KXHIGHMIA | 1,643 | 0.1162 | 0.1162 | 0.1606 |
-| KXHIGHNY | 1,658 | 0.1123 | 0.1123 | 0.1684 |
-| KXPAYROLLS | 126 | 0.1704 | 0.1701 | 0.2006 |
-| KXU3 | 111 | 0.0930 | 0.0931 | 0.1034 |
-| NBA | 1,909 | 0.2030 | 0.2030 | 0.2139 |
-| NFL | 581 | 0.2187 | 0.2188 | 0.2245 |
+| KXCPI | 107 | 0.0675 | 0.0669 | 0.1877 |
+| KXCPICORE | 72 | 0.1149 | 0.1158 | 0.1231 |
+| KXCPIYOY | 157 | 0.0540 | 0.0533 | 0.2110 |
+| KXHIGHAUS | 1,680 | 0.1146 | 0.1146 | 0.1530 |
+| KXHIGHCHI | 1,776 | 0.1174 | 0.1174 | 0.1614 |
+| KXHIGHMIA | 1,606 | 0.1183 | 0.1183 | 0.1620 |
+| KXHIGHNY | 1,650 | 0.1121 | 0.1121 | 0.1567 |
+| KXPAYROLLS | 127 | 0.1701 | 0.1688 | 0.1957 |
+| KXU3 | 110 | 0.0939 | 0.0939 | 0.0960 |
+| NBA | 1,909 | 0.2031 | 0.2030 | 0.2147 |
+| NFL | 581 | 0.2186 | 0.2188 | 0.2242 |
 
 **Paper trading** ($10,000 bankroll per strategy, after Kalshi fees and the bid/ask spread)
 
-| Strategy | Trades | Win rate | ROI on stake | Total return | Max drawdown | Sharpe | Sortino |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| Blend (market-anchored) | 0 | – | – | – | – | – | – |
-| Raw model (stats only) | 2,204 | 35% | -7.0% | -99.9% | -100.0% | -4.25 | -8.28 |
-| Longshot fade (rules) | 1,179 | 94% | +2.2% | +66.7% | -8.2% | 2.59 | 2.88 |
+| Strategy | Fills | Orders | Filled | Win rate | ROI on stake | ROI 95% range | P(loss) | Profitable quarters | Total return | Max DD | Sharpe | Verdict |
+|---|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---|
+| Blend | ideal | 1 | 1 | 0% | -100.0% | -100.0% to -100.0% | 100% | 0/0 | -1.4% | -1.4% | -1.31 | ❌ No edge |
+| Blend | realistic | 1 | 1 | 0% | -100.0% | -100.0% to -100.0% | 100% | 0/0 | -0.2% | -0.2% | -1.31 | ❌ No edge |
+| Blend | strict | 1 | 1 | 0% | -100.0% | -100.0% to -100.0% | 100% | 0/0 | -0.1% | -0.1% | -1.31 | ❌ No edge |
+| Raw model | ideal | 2,310 | 2,310 | 39% | -6.4% | -14.7% to +2.0% | 93% | 1/5 | -99.9% | -99.9% | -3.49 | ❌ No edge |
+| Raw model | realistic | 2,734 | 2,338 | 39% | -9.2% | -19.1% to +0.7% | 97% | 1/5 | -99.6% | -99.8% | -4.45 | ❌ No edge |
+| Raw model | strict | 3,022 | 1,682 | 39% | -10.0% | -20.5% to +1.0% | 96% | 2/5 | -46.1% | -52.5% | -1.56 | ❌ No edge |
+| Longshot fade | ideal | 1,165 | 1,165 | 93% | +1.9% | +0.4% to +3.4% | 1% | 4/4 | +58.0% | -10.6% | 2.28 | ✅ Real edge |
+| Longshot fade | realistic | 1,216 | 1,043 | 93% | +2.0% | -1.0% to +4.7% | 9% | 4/4 | +13.4% | -5.6% | 1.14 | ⚠️ Inconclusive |
+| Longshot fade | strict | 1,288 | 804 | 93% | +2.1% | -3.6% to +6.5% | 20% | 3/4 | +6.3% | -4.0% | 0.78 | ⚠️ Inconclusive |
+
+Brier score minus the market's (negative = more accurate than the market): blend +0.0000 (95% range -0.0000 to +0.0001), stats-only model +0.0369 (95% range +0.0333 to +0.0407).
 <!-- RESULTS:END -->
 
 *Brier score = mean squared error of a probability (lower is better; 0.25 = coin flip).
@@ -49,19 +57,28 @@ Out-of-sample window: **2023-05-09 → 2026-12-17**, **10,476 resolved Kalshi ma
 ROI = P&L / dollars staked, after Kalshi fees and paying the bid/ask spread.*
 
 **What this shows, honestly:**
-1. **Kalshi prices are hard to beat with free data.** My stats-only models (Elo/form for sports,
-   time-series forecasts for macro, day-old model forecasts for weather) have clearly worse Brier
-   scores than the market in every category. The market-anchored blend therefore learns to give them
-   almost no weight and, correctly, **never finds a 5-point edge**. Its Brier score matches the market's.
-2. **Trusting your own model is ruinous.** Trading the stats-only model's disagreements outright
-   (the "raw model" strategy) loses the entire paper bankroll, even though each bet looked like a
-   big edge. Calibration *relative to the market* is the whole game.
-3. **The favorite-longshot bias is real and tradeable on paper.** Cheap contracts win less often than
-   their price implies. A rules-based strategy that measures this bias only from earlier settled
-   markets and fades it made money out of sample, mostly in weather markets, with a small drawdown.
-   It's a "win small often, lose big rarely" profile, so a short history may understate its tail risk.
+1. **Kalshi prices are hard to beat with free data.** After an accuracy-first rebuild (every factor
+   kept only if it improved out-of-sample accuracy), my stats-only models are still less accurate than
+   the market in every category. The market-anchored blend therefore stays close to the price: its
+   Brier score equals the market's, and it almost never finds a 5-point edge. That's the correct outcome.
+2. **Trusting your own model is ruinous.** Trading the stats model's disagreements outright loses the
+   whole paper bankroll under every fill assumption.
+3. **The favorite-longshot bias is real, but thin.** Cheap contracts win less often than their price
+   implies. Fading that bias was profitable in every quarter, but realistic fills (only ~27% of desired
+   contracts were actually available) shrink it to a ~2¢-per-dollar edge whose 95% range still touches
+   zero. The verdict is **inconclusive**, so the bot doesn't trade it live yet. It needs more history
+   (it accumulates daily) or better execution before it counts as a proven edge.
 
----
+### How realistic fills and the confidence checks work
+
+- **Fills.** "Ideal" assumes every order fills in full at the quoted ask. "Realistic" checks Kalshi's
+  actual trade history: an order fills only up to **25% of the contracts other buyers really bought
+  on the same side, at our price or better, in the 2 hours after the decision**. If nobody did, the
+  order doesn't fill. "Strict" uses 10% within 1 hour.
+- **Confidence.** ROI's 95% range comes from a bootstrap that resamples whole trading *days* (bets
+  on the same day aren't independent). A strategy gets **"Real edge"** only with 100+ filled trades,
+  a 95% range entirely above zero, and a profit in at least 60% of quarters (with 20+ trades).
+  Only "Real edge" strategies paper-trade live.
 
 ## How it works
 
@@ -98,27 +115,37 @@ provable what was known before a market resolved.
 | NWS `api.weather.gov` | official forecast, snapshotted daily | none |
 
 **2. Forecasting models** (`src/models/`)
-- **Sports:** features from `src/features/sports.py` are built by walking games in time order and
-  reading each team's state *before* adding that game's result: Elo (margin-of-victory, home edge,
-  season regression), last-10 form and margin, season record, strength of schedule, home/away splits,
-  rest days and back-to-backs, head-to-head, and loss quality (losses to weaker teams, average
-  margin of defeat, wins over stronger teams). NBA: calibrated logistic regression + gradient
-  boosting averaged. NFL (less data): compact regularized logistic regression.
+- **Accuracy-first factor selection.** Every candidate factor was tested by *ablation*: retrain
+  without it, walk forward out of sample, and keep it only if it improved the Brier score in **both
+  halves** of the test period. Factors that added noise were removed. The scripts are in `scripts/`.
+
+  | Model | Kept | Removed (hurt accuracy) | Brier before → after |
+  |---|---|---|---|
+  | NBA (4,366 games) | Elo, rest/back-to-backs, last-10 form & margin; logistic regression | gradient boosting, head-to-head, loss quality, schedule strength, home/away splits, season record | 0.2137 → **0.2118** |
+  | NFL (1,017 games) | Elo only | everything else | 0.2217 → **0.2197** |
+  | Weather (8,422 markets) | 30-day station bias correction | 90-day window; no correction (0.1477) | 0.1353 → **0.1327** |
+  | Economics (2,336 markets) | 12-month average for monthly changes; "no change" for levels | 3-month/last-value rules, trend-following | 0.1126 → **0.1095** |
+
+- **Sports:** features are built by walking games in time order and reading each team's state
+  *before* adding that game's result (`src/features/sports.py`). Elo uses margin of victory, a home
+  edge and between-season regression. Calibrated with isotonic or Platt scaling.
 - **Economics / weather / politics:** each forecaster outputs a mean and uncertainty for the number
   that will be reported, using only data published before the decision. A probability for every
   strike follows from a normal distribution with the official rounding applied.
-  - Economics: trend/mean-reversion forecasts of CPI MoM, core CPI, payrolls; seasonal
-    index projection for CPI YoY; uncertainty = this forecaster's own historical error.
-  - Weather: Open-Meteo forecast issued the day before, bias-corrected per station from earlier
-    settled days.
+  - Economics: trailing 12-month average for CPI MoM, core CPI and payrolls; last value for
+    unemployment; seasonal index projection for CPI YoY. Uncertainty = this forecaster's own
+    historical error.
+  - Weather: Open-Meteo forecast issued the day before, bias-corrected per station from the last
+    30 settled days (hourly forecasts miss the true peak, so they run 1–3°F cold).
   - Politics: presidential approval as a random walk from the last settled value.
+- **Injuries and news** are collected daily and shown as context, but are **not** used in the
+  prediction yet: there's no history to validate them, and an untested factor can only hurt accuracy.
 - **Market blend:** `logit(p) = logit(market) + c·(logit(mine) − logit(market))`, with `0 ≤ c ≤ 1`
   fitted (ridge-penalized toward 0) on earlier *settled* markets only. The market is the baseline and
   my model can only pull it toward its own view by as much as history justifies. It's the honest
   answer to "how much should I trust my model over the crowd?" (Two earlier designs, an
   unconstrained blend and one with a free intercept, overfit and lost money out of sample, so
   both were dropped.)
-- **Calibration:** isotonic (≥2,000 training rows) or Platt scaling, via `CalibratedClassifierCV`.
 - **Explanations:** top factors per market as signed log-odds contributions.
 
 **3. Rules-based signals** (`src/signals/rules.py`): sharp moves (≥8¢ in 24h), volume spikes
@@ -187,7 +214,12 @@ tests/                 unit tests (fees, Kelly, no-look-ahead, rounding, metrics
 | `src/backtest/threshold.py` | The same for economics, weather and politics markets. |
 | `src/backtest/walkforward.py` | Replays history window by window, simulates the strategies, computes the metrics. |
 | `src/backtest/metrics.py` | Brier score, log loss, calibration, drawdown, Sharpe and Sortino. |
-| `app/streamlit_app.py` | The dashboard website. |
+| `src/trading/fills.py` | Decides how much of an order could really have filled, using Kalshi's trade history. |
+| `src/data/tape.py` | Downloads that trade history around each decision. |
+| `src/backtest/confidence.py` | Checks whether an edge is real: bootstrap ranges, profit by quarter, verdict. |
+| `scripts/ablation_*.py` | The accuracy tests that decided which factors to keep. |
+| `scripts/update_readme_results.py` | Rewrites this README's results tables from the database. |
+| `app/streamlit_app.py`, `app/ui.py` | The dashboard website and its card designs. |
 | `tests/` | Automatic checks that fees, sizing, rounding and the no-look-ahead rules are correct. |
 | `.github/workflows/daily.yml` | Tells GitHub to run the pipeline every morning and publish the updated database. |
 
@@ -222,8 +254,9 @@ pytest
 - **Economic data revisions.** FRED's default series are the latest revised values; a stricter
   version would use ALFRED first-release vintages (needs the free API key). No free consensus
   forecasts are used.
-- **Execution is idealized.** Fills assume the quoted ask/bid at the decision hour with no
-  depth limit, and decision times are fixed rules rather than the moment an edge appears.
+- **Fills are estimated, not observed.** The realistic model infers available liquidity from trades
+  that actually happened, but it can't see the order book at decision time (Kalshi doesn't publish
+  historical order books), and decision times are fixed rules rather than the moment an edge appears.
 - **Politics** covers presidential-approval markets only; elections need polling data that
   isn't freely available in a clean form.
 
