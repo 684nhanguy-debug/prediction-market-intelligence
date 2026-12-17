@@ -5,8 +5,10 @@ publishes it to the `data` branch), so the app downloads it from PMI_DB_URL on s
 """
 from __future__ import annotations
 
+import gzip
 import json
 import os
+import tempfile
 import sqlite3
 import sys
 import urllib.request
@@ -23,7 +25,7 @@ from src.backtest import metrics as M  # noqa: E402
 from src.signals.rules import longshot_bias_table  # noqa: E402
 
 DEFAULT_DB_URL = ("https://raw.githubusercontent.com/684nhanguy-debug/"
-                  "prediction-market-intelligence/data/pmi.db")
+                  "prediction-market-intelligence/data/pmi.db.gz")
 MODEL_C, MARKET_C, FUND_C = "#257de0", "#f47230", "#00b894"   # validated categorical slots 1-3
 GOOD_C, BAD_C, GRID_C = "#008a17", "#ec4647", "rgba(128,128,128,0.18)"
 
@@ -33,11 +35,16 @@ st.set_page_config(page_title="Prediction Market Intelligence", page_icon="📈"
 @st.cache_resource(ttl=3600)
 def db_path() -> str:
     local = ROOT / "data" / "pmi.db"
-    if local.exists():
+    if local.exists() and not os.getenv("PMI_FORCE_DOWNLOAD"):
         return str(local)
-    url = os.getenv("PMI_DB_URL") or st.secrets.get("PMI_DB_URL", DEFAULT_DB_URL)
-    tmp = Path("/tmp/pmi.db")
-    urllib.request.urlretrieve(url, tmp)
+    try:
+        url = os.getenv("PMI_DB_URL") or st.secrets.get("PMI_DB_URL", DEFAULT_DB_URL)
+    except Exception:  # no secrets file configured
+        url = os.getenv("PMI_DB_URL") or DEFAULT_DB_URL
+    tmp = Path(tempfile.gettempdir()) / "pmi.db"
+    with urllib.request.urlopen(url, timeout=60) as resp:
+        raw = resp.read()
+    tmp.write_bytes(gzip.decompress(raw) if url.endswith(".gz") else raw)
     return str(tmp)
 
 
@@ -82,11 +89,17 @@ with tab_today:
         preds["matchup"] = preds["factors_d"].apply(lambda d: d.get("matchup") or d.get("label"))
         preds["league"] = preds["factors_d"].apply(lambda d: d["league"].upper())
         preds["start"] = pd.to_datetime(preds["factors_d"].apply(lambda d: d["start_time"]), utc=True, format="ISO8601")
-        f1, f2 = st.columns([1, 2])
-        thr = f1.slider("Edge threshold (percentage points)", 1, 15, 5) / 100
+        f0, f1, f2 = st.columns([1.3, 1, 2])
+        source = f0.radio("Measure edge with", ["Blend (market-anchored)", "Stats-only model"],
+                          help="The blend is what the main strategy trades. The stats-only model shows where "
+                               "my raw model disagrees with the market (it loses money when trusted outright).")
+        thr = f1.slider("Edge threshold (percentage points)", 1, 25, 5) / 100
         cats = sorted(preds["category"].unique())
         cat = f2.multiselect("Category", cats, default=cats)
         view = preds[preds["category"].isin(cat)].copy()
+        if source == "Stats-only model":
+            view["model_prob"] = view["factors_d"].apply(lambda d: d["fundamental_prob"])
+            view["edge"] = view["model_prob"] - view["market_prob"]
         view["abs_edge"] = view["edge"].abs()
         flagged = view[view["abs_edge"] > thr].sort_values("abs_edge", ascending=False)
 
@@ -102,7 +115,8 @@ with tab_today:
             return f"BUY YES {home} wins" if r["edge"] > 0 else f"BUY NO (= {r['matchup'].split(' @ ')[0]} wins)"
 
         if flagged.empty:
-            st.success("No market clears the threshold today. The model agrees with the crowd, which is the usual case.")
+            st.success("No market clears the threshold today: the blend agrees with the crowd, which is the usual "
+                       "case (see Performance). Switch to the stats-only model to see where my raw model disagrees.")
         for _, r in flagged.iterrows():
             f = r["factors_d"]
             with st.container(border=True):
@@ -137,6 +151,16 @@ with tab_today:
                             st.markdown(f"- [{n['title']}]({n['link']}) · `{n['flags']}`")
                     st.markdown(f"Sources: [Kalshi]({f['kalshi_url']}) · "
                                 f"[ESPN game page](https://www.espn.com/{f['league']}/game/_/gameId/{f['espn_game_id']})")
+        ls = q("""SELECT t.ticker, m.title, t.side, t.price, t.contracts, t.cost, t.market_prob,
+                         t.model_prob AS adjusted_prob, t.edge FROM paper_trades t JOIN markets m USING(ticker)
+                  WHERE t.mode='live:longshot_fade' AND t.status='open' ORDER BY ABS(t.edge) DESC""")
+        st.markdown(f"**Longshot-fade paper positions open now** ({len(ls)}): the rules-based strategy that "
+                    "was profitable in the backtest. It sells overpriced longshots / buys underpriced favorites.")
+        if len(ls):
+            st.dataframe(ls, hide_index=True, width="stretch",
+                         column_config={k: st.column_config.NumberColumn(format="%.3f")
+                                        for k in ["price", "market_prob", "adjusted_prob", "edge"]}
+                         | {"cost": st.column_config.NumberColumn(format="$%.2f")})
         with st.expander(f"All {len(view)} priced markets"):
             st.dataframe(view[["matchup", "league", "start", "yes_sub_title", "model_prob", "market_prob", "edge",
                                "yes_bid", "yes_ask"]].sort_values("start"), hide_index=True, width="stretch",

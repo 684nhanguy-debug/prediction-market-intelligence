@@ -274,6 +274,8 @@ def prune_candles(conn) -> None:
         OR (ticker IN (SELECT ticker FROM markets WHERE status IN ('active','open')) AND end_ts < ?)""",
                  (now - 48 * 3600,))
     conn.execute("DROP TABLE keep_win")
+    # Long rule text is only useful while a market is open.
+    conn.execute("UPDATE markets SET rules_primary = NULL WHERE status = 'finalized' AND rules_primary IS NOT NULL")
     conn.commit()
 
 

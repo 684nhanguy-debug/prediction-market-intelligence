@@ -33,8 +33,9 @@ jobs:
       - name: Restore yesterday's database from the data branch
         run: |
           mkdir -p data
-          if git fetch --depth=1 origin data 2>/dev/null; then
-            git show origin/data:pmi.db > data/pmi.db
+          if git fetch --depth=1 origin data:refs/remotes/origin/data 2>/dev/null; then
+            git show refs/remotes/origin/data:pmi.db.gz | gunzip > data/pmi.db
+            ls -la data/pmi.db
             echo "MODE=daily" >> "$GITHUB_ENV"
           else
             echo "No data branch yet: running a full backfill"
@@ -50,11 +51,11 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mkdir /tmp/publish && cp data/pmi.db /tmp/publish/ && cd /tmp/publish
+          mkdir /tmp/publish && gzip -9 -c data/pmi.db > /tmp/publish/pmi.db.gz && cd /tmp/publish
           git init -q -b data
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add pmi.db
+          git add pmi.db.gz
           git commit -qm "Data update $(date -u +%Y-%m-%dT%H:%MZ)"
           # force-push a single commit, so the repo doesn't grow by a full DB copy every day
           git push -qf "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data

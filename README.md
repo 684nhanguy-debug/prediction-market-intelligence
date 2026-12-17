@@ -11,39 +11,55 @@ live tracking.** Sports · economics · weather · politics. Free data only. Pap
 ## Results (walk-forward, out-of-sample)
 
 <!-- RESULTS:START -->
-Out-of-sample window: **2023-05-09 → 2026-12-17**, **3,444 resolved Kalshi markets**. Run at 2026-12-17T10:06:46Z UTC.
+Out-of-sample window: **2023-05-09 → 2026-12-17**, **10,476 resolved Kalshi markets**. Run at 2026-12-17T10:43:54Z UTC.
 
 **Forecast accuracy** (Brier score, lower is better)
 
 | Scope | Markets | Mine (blend) | Market | Stats-only model |
 |---|---:|---:|---:|---:|
-| **All** | 3,444 | 0.1645 | 0.1645 | 0.1941 |
-| ECONOMICS | 537 | 0.1000 | 0.1000 | 0.1760 |
-| SPORTS | 1,985 | 0.2070 | 0.2071 | 0.2158 |
-| WEATHER | 922 | 0.1104 | 0.1103 | 0.1580 |
-| KXCPI | 103 | 0.0692 | 0.0692 | 0.1810 |
-| KXCPICORE | 64 | 0.1213 | 0.1213 | 0.1460 |
-| KXCPIYOY | 150 | 0.0547 | 0.0547 | 0.2078 |
-| KXHIGHNY | 922 | 0.1104 | 0.1103 | 0.1580 |
-| KXPAYROLLS | 120 | 0.1781 | 0.1779 | 0.2085 |
-| KXU3 | 100 | 0.0925 | 0.0925 | 0.1032 |
-| NBA | 1,532 | 0.2017 | 0.2017 | 0.2117 |
-| NFL | 453 | 0.2249 | 0.2251 | 0.2298 |
+| **All** | 10,476 | 0.1318 | 0.1318 | 0.1707 |
+| ECONOMICS | 571 | 0.0974 | 0.0974 | 0.1727 |
+| POLITICS | 481 | 0.0624 | 0.0624 | 0.1138 |
+| SPORTS | 2,490 | 0.2067 | 0.2066 | 0.2164 |
+| WEATHER | 6,934 | 0.1126 | 0.1126 | 0.1581 |
+| KXAPRPOTUS | 481 | 0.0624 | 0.0624 | 0.1138 |
+| KXCPI | 104 | 0.0686 | 0.0685 | 0.1794 |
+| KXCPICORE | 73 | 0.1142 | 0.1142 | 0.1380 |
+| KXCPIYOY | 157 | 0.0534 | 0.0533 | 0.2110 |
+| KXHIGHAUS | 1,786 | 0.1088 | 0.1088 | 0.1464 |
+| KXHIGHCHI | 1,847 | 0.1132 | 0.1132 | 0.1579 |
+| KXHIGHMIA | 1,643 | 0.1162 | 0.1162 | 0.1606 |
+| KXHIGHNY | 1,658 | 0.1123 | 0.1123 | 0.1684 |
+| KXPAYROLLS | 126 | 0.1704 | 0.1701 | 0.2006 |
+| KXU3 | 111 | 0.0930 | 0.0931 | 0.1034 |
+| NBA | 1,909 | 0.2030 | 0.2030 | 0.2139 |
+| NFL | 581 | 0.2187 | 0.2188 | 0.2245 |
 
 **Paper trading** ($10,000 bankroll per strategy, after Kalshi fees and the bid/ask spread)
 
 | Strategy | Trades | Win rate | ROI on stake | Total return | Max drawdown | Sharpe | Sortino |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Blend (market-anchored) | 0 | – | – | – | – | – | – |
-| Raw model (stats only) | 1,115 | 37% | -6.3% | -88.9% | -95.0% | -1.52 | -2.31 |
-| Longshot fade (rules) | 118 | 97% | +4.9% | +11.9% | -2.5% | 2.61 | 2.45 |
+| Raw model (stats only) | 2,204 | 35% | -7.0% | -99.9% | -100.0% | -4.25 | -8.28 |
+| Longshot fade (rules) | 1,179 | 94% | +2.2% | +66.7% | -8.2% | 2.59 | 2.88 |
 <!-- RESULTS:END -->
 
 *Brier score = mean squared error of a probability (lower is better; 0.25 = coin flip).
 "Market" = Kalshi mid-price at decision time. "Stats-only" = my model before it sees the price.
 ROI = P&L / dollars staked, after Kalshi fees and paying the bid/ask spread.*
 
-**What this shows, honestly:** _(filled in after the full backtest)_
+**What this shows, honestly:**
+1. **Kalshi prices are hard to beat with free data.** My stats-only models (Elo/form for sports,
+   time-series forecasts for macro, day-old model forecasts for weather) have clearly worse Brier
+   scores than the market in every category. The market-anchored blend therefore learns to give them
+   almost no weight and, correctly, **never finds a 5-point edge**. Its Brier score matches the market's.
+2. **Trusting your own model is ruinous.** Trading the stats-only model's disagreements outright
+   (the "raw model" strategy) loses the entire paper bankroll, even though each bet looked like a
+   big edge. Calibration *relative to the market* is the whole game.
+3. **The favorite-longshot bias is real and tradeable on paper.** Cheap contracts win less often than
+   their price implies. A rules-based strategy that measures this bias only from earlier settled
+   markets and fades it made money out of sample, mostly in weather markets, with a small drawdown.
+   It's a "win small often, lose big rarely" profile, so a short history may understate its tail risk.
 
 ---
 
@@ -177,12 +193,16 @@ tests/                 unit tests (fees, Kelly, no-look-ahead, rounding, metrics
 
 ## Run it locally
 
+New to GitHub Actions or Streamlit? See **[docs/SETUP_GUIDE.md](docs/SETUP_GUIDE.md)** for every step
+(secrets, the daily job, deploying the dashboard).
+
+
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 python -m src.pipeline backfill     # first run: downloads history (~1-2 hours, rate-limited)
 # or skip the backfill: download the latest database the daily job publishes
-curl -L -o data/pmi.db https://raw.githubusercontent.com/684nhanguy-debug/prediction-market-intelligence/data/pmi.db
+curl -L https://raw.githubusercontent.com/684nhanguy-debug/prediction-market-intelligence/data/pmi.db.gz | gunzip > data/pmi.db
 python -m src.pipeline daily        # afterwards: incremental update + predictions + paper trades
 streamlit run app/streamlit_app.py
 pytest
