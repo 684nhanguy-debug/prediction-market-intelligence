@@ -428,23 +428,39 @@ with tab_sig:
 
 # ------------------------------------------------------------------ ABOUT
 with tab_about:
-    counts = q("""SELECT (SELECT COUNT(*) FROM markets) AS markets, (SELECT COUNT(*) FROM candles) AS candles,
-                         (SELECT COUNT(*) FROM games) AS games, (SELECT COUNT(*) FROM news) AS headlines,
-                         (SELECT COUNT(DISTINCT fetched_at) FROM injuries) AS injury_snapshots""")
-    st.dataframe(counts, hide_index=True)
+    counts = q("""SELECT (SELECT COUNT(*) FROM markets) AS markets, (SELECT COUNT(*) FROM games) AS games,
+                         (SELECT COUNT(*) FROM backtest_predictions) AS tested,
+                         (SELECT COUNT(*) FROM news) AS headlines""").iloc[0]
+    st.html(ui.kpi_row([
+        ui.kpi("Kalshi markets stored", f"{int(counts['markets']):,}", "sports · economics · weather · politics"),
+        ui.kpi("Markets backtested", f"{int(counts['tested']):,}", "out-of-sample, no look-ahead"),
+        ui.kpi("Games in history", f"{int(counts['games']):,}", "NBA & NFL since 2022"),
+        ui.kpi("Headlines scored", f"{int(counts['headlines']):,}", "context only, not in the model yet"),
+    ]))
+    st.html("<div class='pmi pmi-section'>How “my probability” is made</div>")
     st.markdown("""
-**How "my probability" is made.** A stats-only model (calibrated logistic regression + gradient
-boosting, averaged) predicts each game from Elo, recent form, margins, strength of schedule,
-home/away splits, rest, head-to-head and loss quality. A second small model learns, from earlier
-Kalshi markets only, how much weight to give that view versus the market price.
-
-**No look-ahead.** Features for a game are computed before that game's result is added. The
-market price is the last hourly candle that closed 60+ minutes before start. Models are retrained
-every 14 days on data available at that moment. Every live prediction is stored with a UTC timestamp.
-
-**Trading rules.** Trade when |mine - market| > 5 points and it is still +EV after the spread and
-Kalshi's fee (0.07·P·(1-P) per contract, rounded up). Size with 0.25x Kelly, max 2% of bankroll per
-trade and 20% open per category.
-
-Code: [GitHub repo](https://github.com/684nhanguy-debug/prediction-market-intelligence)
+- **Stats-only models**, with every factor kept only if it improved out-of-sample accuracy in *both*
+  halves of the test period. NBA: Elo + rest + recent form. NFL: Elo. Weather: day-ahead forecast with a
+  30-day station bias correction. Economics: 12-month average (changes) / last value (levels).
+  Approval: random walk from the last reading.
+- **Market-anchored blend:** start from the market price and move toward my model only as far as
+  earlier *settled* markets justify. With free data it mostly trusts the market, which is the honest answer.
+- **No look-ahead:** features use only games and releases before the decision; prices come from the last
+  hourly candle before it; models retrain every 14 days. Every live prediction is timestamped.
+- **Trading rules:** trade only if the edge clears the threshold *and* is still +EV after the spread and
+  Kalshi's fee; 0.25× Kelly, max 2% per trade and 20% per category; fills checked against Kalshi's
+  real trade history; a strategy trades live only once its backtest edge is statistically confirmed.
 """)
+    st.html("<div class='pmi pmi-section'>What I tested and rejected</div>")
+    st.dataframe(pd.DataFrame([
+        ("Intraday weather model", "Market more accurate at every hour, every city",
+         "Free station data is hourly; traders watch 1–5 min feeds"),
+        ("Gradient boosting, head-to-head, loss quality, schedule strength, splits", "Worse out-of-sample accuracy",
+         "Noise on top of Elo, rest, form"),
+        ("Team 'choke' factor", "No link to market mispricing (r ≈ 0)", "Already priced correctly"),
+        ("Longshot bias per category", "Same result as pooled", "Complexity without gain"),
+        ("Bracket arbitrage", "Profitable in 1 of 3,498 day-hours", "Spread + fees eat the ~4-pt overround"),
+        ("Rescaling bracket prices to 100%", "~0.1% Brier gain", "Real but too small to ship"),
+    ], columns=["Idea", "Result", "Why dropped"]), hide_index=True, width="stretch")
+    st.markdown("Code, methodology and full results: "
+                "[GitHub repo](https://github.com/684nhanguy-debug/prediction-market-intelligence)")

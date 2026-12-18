@@ -64,34 +64,53 @@ STRATEGIES = {
     "raw_model": ("fundamental_prob", config.EDGE_THRESHOLD),  # trust my stats model outright
     "longshot_fade": ("longshot_prob", 0.02),               # rules-based favorite-longshot correction
 }
+# Tested and dropped (Dec 2026): measuring the bias per category (shrunk to the pool) gave the same
+# realistic-fill result as pooling (+13.4% vs +13.4%), so the simpler pooled version is kept.
 STRATEGY_LABELS = {"blend": "Blend (market-anchored)", "raw_model": "Raw model (stats only)",
                    "longshot_fade": "Longshot fade (rules)"}
+
+
+LONGSHOT_EDGES = [0, 0.05, 0.10, 0.15, 0.85, 0.90, 0.95, 1.0]
+SHRINK_K = 300  # pseudo-observations pulling a category's bias toward the all-category bias
+
+
+def longshot_adjustment(q: float, category: str, prior: pd.DataFrame, min_obs: int = 100) -> tuple[float, float]:
+    """Favorite-longshot correction for a contract priced q, from markets that settled earlier.
+    Returns (pooled-adjusted prob, category-adjusted prob). The category estimate is shrunk toward
+    the pooled one: weight = n_cat / (n_cat + SHRINK_K), so thin categories lean on the pool."""
+    if not (q <= config.LONGSHOT_PRICE or q >= 1 - config.LONGSHOT_PRICE) or prior.empty:
+        return q, q
+    prices = np.r_[prior["market_prob"].values, 1 - prior["market_prob"].values]
+    won = np.r_[prior["outcome"].values, 1 - prior["outcome"].values]
+    cats = np.r_[prior["category"].values, prior["category"].values]
+    bucket = (np.digitize(prices, LONGSHOT_EDGES) - 1) == (np.digitize(q, LONGSHOT_EDGES) - 1)
+    if bucket.sum() < min_obs:
+        return q, q
+    pooled_gap = won[bucket].mean() - prices[bucket].mean()
+    in_cat = bucket & (cats == category)
+    n = int(in_cat.sum())
+    cat_gap = (won[in_cat].mean() - prices[in_cat].mean()) if n else pooled_gap
+    w = n / (n + SHRINK_K)
+    shrunk_gap = w * cat_gap + (1 - w) * pooled_gap
+    clip = lambda x: float(np.clip(x, 0.005, 0.995))
+    return clip(q + pooled_gap), clip(q + shrunk_gap)
 
 
 def add_longshot_prob(preds: pd.DataFrame, min_obs: int = 100) -> pd.DataFrame:
     """Point-in-time favorite-longshot correction. For contracts priced <=15c or >=85c, adjust the
     price by how far that price bucket's realized win rate has differed from its price, using only
-    markets that had settled before this decision. Mid-priced contracts are left at the market."""
+    markets that had settled before this decision. Mid-priced contracts are left at the market.
+    Two versions: pooled across categories, and per category (shrunk toward the pool)."""
     p = preds.sort_values("decision_ts").copy()
     p["settle_ts"] = unix_seconds(pd.to_datetime(p["close_time"], utc=True, format="ISO8601"))
-    # Each market contributes both sides: YES at price q (won=y) and NO at 1-q (won=1-y).
-    edges = [0, 0.05, 0.10, 0.15, 0.85, 0.90, 0.95, 1.0]
-    out = []
     settled = p.sort_values("settle_ts")
+    pooled, by_cat = [], []
     for r in p.itertuples():
-        q = r.market_prob
-        adj = q
-        if q <= config.LONGSHOT_PRICE or q >= 1 - config.LONGSHOT_PRICE:
-            prior = settled[settled["settle_ts"] < r.decision_ts]
-            if len(prior):
-                prices = np.r_[prior["market_prob"].values, 1 - prior["market_prob"].values]
-                won = np.r_[prior["outcome"].values, 1 - prior["outcome"].values]
-                b = np.digitize(q, edges) - 1
-                mask = (np.digitize(prices, edges) - 1) == b
-                if mask.sum() >= min_obs:
-                    adj = float(np.clip(q + (won[mask].mean() - prices[mask].mean()), 0.005, 0.995))
-        out.append(adj)
-    p["longshot_prob"] = out
+        prior = settled[settled["settle_ts"] < r.decision_ts]
+        a, b = longshot_adjustment(r.market_prob, r.category, prior, min_obs)
+        pooled.append(a)
+        by_cat.append(b)
+    p["longshot_prob"], p["longshot_cat_prob"] = pooled, by_cat
     return p.drop(columns="settle_ts").sort_index()
 
 

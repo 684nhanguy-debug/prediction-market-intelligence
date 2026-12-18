@@ -1,7 +1,9 @@
 """Research: can an intraday model (observations so far + forecast for the remaining hours) beat
 Kalshi's temperature markets at 10am / noon / 2pm / 4pm local?
 
-Result (Dec 2026): no. The market was more accurate at every hour with 95% ranges far from zero;
+Result (Dec 2026, 33,686 market-hours across NYC, Chicago, Miami, Austin): no. Brier at 10am/noon/
+2pm/4pm: market 0.089/0.079/0.052/0.026 vs model 0.128/0.124/0.106/0.080. The market was more
+accurate at every hour in every city with 95% ranges far from zero;
 the market-anchored blend learned ~0 weight for the model. Cause: free backtestable station data
 is hourly, while active traders watch 1-5 minute feeds and the newest model runs, so the market
 sees the day's peak first. The model is therefore NOT used in production.

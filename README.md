@@ -80,6 +80,19 @@ ROI = P&L / dollars staked, after Kalshi fees and paying the bid/ask spread.*
   a 95% range entirely above zero, and a profit in at least 60% of quarters (with 20+ trades).
   Only "Real edge" strategies paper-trade live.
 
+## What I tested and rejected
+
+Every idea goes through the same walk-forward, no-look-ahead test. These didn't earn a place:
+
+| Idea | Result | Why it was dropped |
+|---|---|---|
+| **Intraday weather model** (temperatures observed so far + forecast for the remaining hours, at 10am/noon/2pm/4pm) | 33,686 market-hours, all 4 cities: market more accurate at every hour (e.g. 2pm Brier 0.052 vs. 0.106; 95% ranges far from zero); blend learned ~0 weight | Free historical station data is hourly, so it misses peaks between readings. Active traders watch 1–5 minute feeds and the newest model runs, so the market sees the high first. (`scripts/evaluate_intraday_weather.py`) |
+| **Gradient boosting, head-to-head, loss quality, schedule strength, home/away splits** (sports) | Made out-of-sample predictions worse | Noise on top of Elo, rest and form. (`scripts/ablation_sports.py`) |
+| **Team "choke" factor** (close-game record vs. overall record) | No relationship with market mispricing (NBA r = −0.001, NFL r = 0.02) | Close-game luck is already priced correctly. |
+| **Longshot bias measured per category** | Same realistic-fill result as pooling (+13.4% vs. +13.4%) | Extra complexity, no gain. |
+| **Bracket arbitrage** (buy/sell every bracket of a weather day) | Profitable after fees and spread in 1 of 3,498 day-hours | Brackets are overpriced by ~4 points in total, but the spread and fees eat it. |
+| **Rescaling bracket prices to sum to 100%** | Brier 0.06405 → 0.06398 (consistent but ~0.1%) | Real but too small to justify the extra plumbing. |
+
 ## How it works
 
 ```mermaid
